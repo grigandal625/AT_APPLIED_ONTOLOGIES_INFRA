@@ -30,16 +30,17 @@
 
 | Сервис | Образ |
 |---|---|
-| `at_ontology_structure_front` | `at-ontology-structure-front:latest` |
-| `at_ontology_questions_front` | `at-ontology-questions-front:latest` |
-| `at_ontology_competencies_front` | `at-ontology-competencies-front:latest` |
-| `at_ontology_competence_links_front` | `at-ontology-competence-links-front:latest` |
-| `at_ontology_repertory_grids_front` | `at-ontology-repertory-grids-front:latest` |
-| `at_ontology_front` | `at-ontology-front:latest` |
+| `at_ontology_structure_front` | `grigandal625/at-ontology-structure-front:latest` |
+| `at_ontology_questions_front` | `grigandal625/at-ontology-questions-front:latest` |
+| `at_ontology_competencies_front` | `grigandal625/at-ontology-competencies-front:latest` |
+| `at_ontology_competence_links_front` | `grigandal625/at-ontology-competence-links-front:latest` |
+| `at_ontology_repertory_grids_front` | `grigandal625/at-ontology-repertory-grids-front:latest` |
+| `at_ontology_front` | `grigandal625/at-ontology-front:latest` |
 
 Сервис `at_ontology_front` — веб-интерфейс базового `AT-ONTOLOGY` (CRUD моделей
 онтологий и онтологий, импорт/экспорт YAML и архивов, вход по токену
-`AT_USER_NG`). Работает с API `at_ontology`.
+`AT_USER_NG`). Работает с API `at_ontology` и зависит от его готовности
+(`condition: service_healthy`).
 
 Сеть `at_applied_ontologies_net` создаётся Compose автоматически.
 
@@ -102,10 +103,25 @@ PostgreSQL с пустым томом `postgres-data`:
 ## Запуск
 
 ```bash
-cp .env.sample .env   # файл .env уже создан локально, но не коммитится
+cp .env.sample .env   # или добавьте новые переменные в существующий .env
 docker compose config -q
 docker compose up -d --build
 ```
+
+Перед запуском убедитесь, что в локальном `.env` есть
+`AT_ONTOLOGY_FRONT_PORT=16116` (см. `.env.sample`) и что образ
+`grigandal625/at-ontology-front:latest` доступен в реестре (собрать и
+опубликовать: `cd ../AT_ONTOLOGY_FRONT && make build && make push`) или
+собран локально. Серверный образ `at_ontology` собирается из репозитория
+`AT_ONTOLOGY`; после обновления его кода выполните
+`docker compose build at_ontology && docker compose up -d at_ontology`.
+
+Доступ к сервисам после запуска (значения портов — из `.env`):
+
+- `AT-ONTOLOGY` API/Swagger: `http://localhost:16107/api/swagger/`;
+- Django admin: `http://localhost:16107/admin/`;
+- веб-интерфейс `AT_ONTOLOGY_FRONT`: `http://localhost:16116/`
+  (страница токена: `/token`).
 
 Проверка:
 
@@ -114,8 +130,19 @@ docker compose ps
 docker compose logs --tail=100 <service>
 ```
 
+Обновление фронтенда `at_ontology_front`:
+
+```bash
+docker compose pull at_ontology_front
+docker compose up -d at_ontology_front
+```
+
 ## Переменные окружения
 
 Полный список — в `.env.sample`. Парольные значения и `SECRET_KEY` для
 локального контура заданы как dev-значения; реальные секреты в репозиторий
 не коммитятся.
+
+Для `at_ontology_front` передаются только `PORT` и `API_PORT` (равен хост-порту
+`AT_ONTOLOGY_PORT`); `API_HOST` и `API_PROTOCOL` не задаются — клиент
+использует хост и схему страницы браузера.
