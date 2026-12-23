@@ -567,6 +567,21 @@ services:
     networks:
       - at_applied_ontologies_net
 
+  at_ontology_front:
+    container_name: at_ontology_front
+    image: grigandal625/at-ontology-front:latest
+    restart: unless-stopped
+    ports:
+      - "${AT_ONTOLOGY_FRONT_PORT}:${AT_ONTOLOGY_FRONT_PORT}"
+    environment:
+      PORT: ${AT_ONTOLOGY_FRONT_PORT}
+      API_PORT: ${AT_ONTOLOGY_PORT}
+    depends_on:
+      at_ontology:
+        condition: service_healthy
+    networks:
+      - at_applied_ontologies_net
+
 volumes:
   postgres-data:
 

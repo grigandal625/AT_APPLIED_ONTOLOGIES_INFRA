@@ -35,6 +35,11 @@
 | `at_ontology_competencies_front` | `at-ontology-competencies-front:latest` |
 | `at_ontology_competence_links_front` | `at-ontology-competence-links-front:latest` |
 | `at_ontology_repertory_grids_front` | `at-ontology-repertory-grids-front:latest` |
+| `at_ontology_front` | `at-ontology-front:latest` |
+
+Сервис `at_ontology_front` — веб-интерфейс базового `AT-ONTOLOGY` (CRUD моделей
+онтологий и онтологий, импорт/экспорт YAML и архивов, вход по токену
+`AT_USER_NG`). Работает с API `at_ontology`.
 
 Сеть `at_applied_ontologies_net` создаётся Compose автоматически.
 
@@ -84,6 +89,7 @@ PostgreSQL с пустым томом `postgres-data`:
 | Фронтенд F_k | `AT_ONTOLOGY_COMPETENCIES_FRONT_PORT` | 16113 |
 | Фронтенд F_kr | `AT_ONTOLOGY_COMPETENCE_LINKS_FRONT_PORT` | 16114 |
 | Фронтенд F_am | `AT_ONTOLOGY_REPERTORY_GRIDS_FRONT_PORT` | 16115 |
+| Фронтенд AT-ONTOLOGY | `AT_ONTOLOGY_FRONT_PORT` | 16116 |
 | RabbitMQ AMQP | `RABBITMQ_PORT` | 16200 |
 | RabbitMQ management UI | `RABBITMQ_UI_PORT` | 16201 |
 | `at_queue` debugger | `AT_QUEUE_DEBUGGER_PORT` | 16300 |
