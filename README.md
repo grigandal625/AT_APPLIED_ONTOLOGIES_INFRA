@@ -42,7 +42,10 @@
 все они напрямую ожидают его готовности (`condition: service_healthy`).
 `at_ontology` стартует первым, применяет основные миграции общей
 `ontology`-БД, создаёт суперпользователя Django по переменным
-`AT_ONTOLOGY_SUPERUSER_*` и только после этого запускаются остальные.
+`AT_ONTOLOGY_SUPERUSER_*` (`DJANGO_SUPERUSER_*`) и только после этого запускаются
+остальные. Все серверные компоненты получают те же самые
+`AT_ONTOLOGY_SUPERUSER_*` в виде `DJANGO_SUPERUSER_*` и создают/используют
+этого суперпользователя в своих служебных БД Django.
 Порядок запуска компонентов последовательный
 (`at_ontology → structure → questions → competencies → competence_links →
 repertory_grids`), чтобы избежать одновременного выполнения миграций
