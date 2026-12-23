@@ -1,0 +1,3 @@
+FROM python:3.12
+
+RUN pip install --no-cache-dir git+https://github.com/grigandal625/AT_QUEUE.git

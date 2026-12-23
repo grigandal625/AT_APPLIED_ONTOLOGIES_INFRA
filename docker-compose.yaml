@@ -1,0 +1,561 @@
+name: at_applied_ontologies_infra
+
+services:
+  at_postgres:
+    container_name: at_postgres
+    image: postgres:16-alpine
+    restart: unless-stopped
+    ports:
+      - "${AT_POSTGRES_DB_PORT}:${AT_POSTGRES_DB_PORT}"
+    environment:
+      POSTGRES_USER: ${AT_POSTGRES_DB_USER}
+      POSTGRES_PASSWORD: ${AT_POSTGRES_DB_PASS}
+      POSTGRES_DB: postgres
+    command: postgres -c port=${AT_POSTGRES_DB_PORT}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./config/at_postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${AT_POSTGRES_DB_USER} -d postgres -h 127.0.0.1 -p ${AT_POSTGRES_DB_PORT}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - at_applied_ontologies_net
+
+  at_rabbitmq:
+    container_name: at_rabbitmq
+    image: rabbitmq:3.13-management
+    restart: unless-stopped
+    ports:
+      - "${RABBITMQ_PORT}:${RABBITMQ_PORT}"
+      - "${RABBITMQ_UI_PORT}:15672"
+    expose:
+      - "${RABBITMQ_PORT}"
+      - "15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_LOGIN}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+      RABBITMQ_NODE_PORT: ${RABBITMQ_PORT}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_running"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+    networks:
+      - at_applied_ontologies_net
+
+  at_queue:
+    container_name: at_queue
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.at_queue
+    restart: unless-stopped
+    command: >
+      python -m at_queue
+      --host ${RABBITMQ_HOST}
+      --port ${RABBITMQ_PORT}
+      --login ${RABBITMQ_LOGIN}
+      --password ${RABBITMQ_PASSWORD}
+      --virtualhost ${RABBITMQ_VHOST}
+      --debugger-host 0.0.0.0
+      --debugger-port ${AT_QUEUE_DEBUGGER_PORT}
+    ports:
+      - "${AT_QUEUE_DEBUGGER_PORT}:${AT_QUEUE_DEBUGGER_PORT}"
+    depends_on:
+      at_rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 $(cat /var/run/at_queue/pidfile.pid) || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - at_applied_ontologies_net
+
+  at_user_ng:
+    container_name: at_user_ng
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.at_user_ng
+    restart: unless-stopped
+    command: >
+      python -m at_user_ng
+      --url amqp://${RABBITMQ_LOGIN}:${RABBITMQ_PASSWORD}@${RABBITMQ_HOST}:${RABBITMQ_PORT}/
+      --db_engine postgres
+      --db_host ${AT_POSTGRES_HOST}
+      --db_port ${AT_POSTGRES_DB_PORT}
+      --db_name ${AT_USER_NG_DB_NAME}
+      --db_user ${AT_POSTGRES_DB_USER}
+      --db_pass ${AT_POSTGRES_DB_PASS}
+      --server-host 0.0.0.0
+      --server_port ${AT_USER_NG_SERVER_PORT}
+    ports:
+      - "${AT_USER_NG_SERVER_PORT}:${AT_USER_NG_SERVER_PORT}"
+    depends_on:
+      at_rabbitmq:
+        condition: service_healthy
+      at_queue:
+        condition: service_healthy
+      at_postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 $(cat /var/run/at_user_ng/pidfile.pid) || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - at_applied_ontologies_net
+
+  at_ontology:
+    container_name: at_ontology
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.at_ontology
+    restart: unless-stopped
+    environment:
+      DJANGO_SUPERUSER_USERNAME: ${AT_ONTOLOGY_SUPERUSER_USERNAME}
+      DJANGO_SUPERUSER_EMAIL: ${AT_ONTOLOGY_SUPERUSER_EMAIL}
+      DJANGO_SUPERUSER_PASSWORD: ${AT_ONTOLOGY_SUPERUSER_PASSWORD}
+    command: >
+      python -m at_ontology
+      --url amqp://${RABBITMQ_LOGIN}:${RABBITMQ_PASSWORD}@${RABBITMQ_HOST}:${RABBITMQ_PORT}/
+      --host ${RABBITMQ_HOST}
+      --port ${RABBITMQ_PORT}
+      --login ${RABBITMQ_LOGIN}
+      --password ${RABBITMQ_PASSWORD}
+      --virtualhost ${RABBITMQ_VHOST}
+      --server-host 0.0.0.0
+      --server-port ${AT_ONTOLOGY_PORT}
+      --db-engine postgres
+      --db-name ${AT_ONTOLOGY_DB_NAME}
+      --db-user ${AT_POSTGRES_DB_USER}
+      --db-password ${AT_POSTGRES_DB_PASS}
+      --db-host ${AT_POSTGRES_HOST}
+      --db-port ${AT_POSTGRES_DB_PORT}
+    ports:
+      - "${AT_ONTOLOGY_PORT}:${AT_ONTOLOGY_PORT}"
+    depends_on:
+      at_postgres:
+        condition: service_healthy
+      at_rabbitmq:
+        condition: service_healthy
+      at_queue:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "kill -0 $(cat /var/run/at_ontology/pidfile.pid) || exit 1",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks:
+      - at_applied_ontologies_net
+
+  at_ontology_structure:
+    container_name: at_ontology_structure
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.at_ontology_structure
+    restart: unless-stopped
+    command: python -m at_ontology_structure
+    environment:
+      DB_ENGINE: postgres
+      DB_NAME: ${AT_ONTOLOGY_STRUCTURE_DB_NAME}
+      DB_USER: ${AT_POSTGRES_DB_USER}
+      DB_PASS: ${AT_POSTGRES_DB_PASS}
+      DB_HOST: ${AT_POSTGRES_HOST}
+      DB_PORT: ${AT_POSTGRES_DB_PORT}
+      ONTOLOGY_DB_ENGINE: postgres
+      ONTOLOGY_DB_NAME: ${AT_ONTOLOGY_DB_NAME}
+      ONTOLOGY_DB_USER: ${AT_POSTGRES_DB_USER}
+      ONTOLOGY_DB_PASS: ${AT_POSTGRES_DB_PASS}
+      ONTOLOGY_DB_HOST: ${AT_POSTGRES_HOST}
+      ONTOLOGY_DB_PORT: ${AT_POSTGRES_DB_PORT}
+      AT_ONTOLOGY_STRUCTURE_HOST: 0.0.0.0
+      AT_ONTOLOGY_STRUCTURE_PORT: ${AT_ONTOLOGY_STRUCTURE_PORT}
+      SECRET_KEY: ${AT_ONTOLOGY_STRUCTURE_SECRET_KEY}
+      DEBUG: "true"
+      ALLOWED_HOSTS: "*"
+      CORS_ALLOW_ALL_ORIGINS: "true"
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_PORT: ${RABBITMQ_PORT}
+      RABBITMQ_LOGIN: ${RABBITMQ_LOGIN}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
+      RABBITMQ_SSL: "false"
+    ports:
+      - "${AT_ONTOLOGY_STRUCTURE_PORT}:${AT_ONTOLOGY_STRUCTURE_PORT}"
+    depends_on:
+      at_rabbitmq:
+        condition: service_healthy
+      at_queue:
+        condition: service_healthy
+      at_postgres:
+        condition: service_healthy
+      at_user_ng:
+        condition: service_healthy
+      at_ontology:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "kill -0 $(cat /var/run/at_ontology_structure/pidfile.pid) || exit 1",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks:
+      - at_applied_ontologies_net
+
+  # Остальные компоненты стартуют последовательно после F_s и предыдущих
+  # компонентов, чтобы не выполнять миграции общей ontology-БД одновременно.
+  at_ontology_questions:
+    container_name: at_ontology_questions
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.at_ontology_questions
+    restart: unless-stopped
+    command: python -m at_ontology_questions
+    environment:
+      DB_ENGINE: postgres
+      DB_NAME: ${AT_ONTOLOGY_QUESTIONS_DB_NAME}
+      DB_USER: ${AT_POSTGRES_DB_USER}
+      DB_PASS: ${AT_POSTGRES_DB_PASS}
+      DB_HOST: ${AT_POSTGRES_HOST}
+      DB_PORT: ${AT_POSTGRES_DB_PORT}
+      ONTOLOGY_DB_ENGINE: postgres
+      ONTOLOGY_DB_NAME: ${AT_ONTOLOGY_DB_NAME}
+      ONTOLOGY_DB_USER: ${AT_POSTGRES_DB_USER}
+      ONTOLOGY_DB_PASS: ${AT_POSTGRES_DB_PASS}
+      ONTOLOGY_DB_HOST: ${AT_POSTGRES_HOST}
+      ONTOLOGY_DB_PORT: ${AT_POSTGRES_DB_PORT}
+      STRUCTURE_DB_ENGINE: postgres
+      STRUCTURE_DB_NAME: ${AT_ONTOLOGY_STRUCTURE_DB_NAME}
+      STRUCTURE_DB_USER: ${AT_POSTGRES_DB_USER}
+      STRUCTURE_DB_PASS: ${AT_POSTGRES_DB_PASS}
+      STRUCTURE_DB_HOST: ${AT_POSTGRES_HOST}
+      STRUCTURE_DB_PORT: ${AT_POSTGRES_DB_PORT}
+      AT_ONTOLOGY_QUESTIONS_HOST: 0.0.0.0
+      AT_ONTOLOGY_QUESTIONS_PORT: ${AT_ONTOLOGY_QUESTIONS_PORT}
+      SECRET_KEY: ${AT_ONTOLOGY_QUESTIONS_SECRET_KEY}
+      DEBUG: "true"
+      ALLOWED_HOSTS: "*"
+      CORS_ALLOW_ALL_ORIGINS: "true"
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_PORT: ${RABBITMQ_PORT}
+      RABBITMQ_LOGIN: ${RABBITMQ_LOGIN}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
+      RABBITMQ_SSL: "false"
+    ports:
+      - "${AT_ONTOLOGY_QUESTIONS_PORT}:${AT_ONTOLOGY_QUESTIONS_PORT}"
+    depends_on:
+      at_postgres:
+        condition: service_healthy
+      at_rabbitmq:
+        condition: service_healthy
+      at_queue:
+        condition: service_healthy
+      at_user_ng:
+        condition: service_healthy
+      at_ontology:
+        condition: service_healthy
+      at_ontology_structure:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "kill -0 $(cat /var/run/at_ontology_questions/pidfile.pid) || exit 1",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks:
+      - at_applied_ontologies_net
+
+  at_ontology_competencies:
+    container_name: at_ontology_competencies
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.at_ontology_competencies
+    restart: unless-stopped
+    command: python -m at_ontology_competencies
+    environment:
+      DB_ENGINE: postgres
+      DB_NAME: ${AT_ONTOLOGY_COMPETENCIES_DB_NAME}
+      DB_USER: ${AT_POSTGRES_DB_USER}
+      DB_PASS: ${AT_POSTGRES_DB_PASS}
+      DB_HOST: ${AT_POSTGRES_HOST}
+      DB_PORT: ${AT_POSTGRES_DB_PORT}
+      ONTOLOGY_DB_ENGINE: postgres
+      ONTOLOGY_DB_NAME: ${AT_ONTOLOGY_DB_NAME}
+      ONTOLOGY_DB_USER: ${AT_POSTGRES_DB_USER}
+      ONTOLOGY_DB_PASS: ${AT_POSTGRES_DB_PASS}
+      ONTOLOGY_DB_HOST: ${AT_POSTGRES_HOST}
+      ONTOLOGY_DB_PORT: ${AT_POSTGRES_DB_PORT}
+      STRUCTURE_DB_ENGINE: postgres
+      STRUCTURE_DB_NAME: ${AT_ONTOLOGY_STRUCTURE_DB_NAME}
+      STRUCTURE_DB_USER: ${AT_POSTGRES_DB_USER}
+      STRUCTURE_DB_PASS: ${AT_POSTGRES_DB_PASS}
+      STRUCTURE_DB_HOST: ${AT_POSTGRES_HOST}
+      STRUCTURE_DB_PORT: ${AT_POSTGRES_DB_PORT}
+      AT_ONTOLOGY_COMPETENCIES_HOST: 0.0.0.0
+      AT_ONTOLOGY_COMPETENCIES_PORT: ${AT_ONTOLOGY_COMPETENCIES_PORT}
+      SECRET_KEY: ${AT_ONTOLOGY_COMPETENCIES_SECRET_KEY}
+      DEBUG: "true"
+      ALLOWED_HOSTS: "*"
+      CORS_ALLOW_ALL_ORIGINS: "true"
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_PORT: ${RABBITMQ_PORT}
+      RABBITMQ_LOGIN: ${RABBITMQ_LOGIN}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
+      RABBITMQ_SSL: "false"
+    ports:
+      - "${AT_ONTOLOGY_COMPETENCIES_PORT}:${AT_ONTOLOGY_COMPETENCIES_PORT}"
+    depends_on:
+      at_postgres:
+        condition: service_healthy
+      at_rabbitmq:
+        condition: service_healthy
+      at_queue:
+        condition: service_healthy
+      at_user_ng:
+        condition: service_healthy
+      at_ontology:
+        condition: service_healthy
+      at_ontology_questions:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "kill -0 $(cat /var/run/at_ontology_competencies/pidfile.pid) || exit 1",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks:
+      - at_applied_ontologies_net
+
+  at_ontology_competence_links:
+    container_name: at_ontology_competence_links
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.at_ontology_competence_links
+    restart: unless-stopped
+    command: python -m at_ontology_competence_links
+    environment:
+      DB_ENGINE: postgres
+      DB_NAME: ${AT_ONTOLOGY_COMPETENCE_LINKS_DB_NAME}
+      DB_USER: ${AT_POSTGRES_DB_USER}
+      DB_PASS: ${AT_POSTGRES_DB_PASS}
+      DB_HOST: ${AT_POSTGRES_HOST}
+      DB_PORT: ${AT_POSTGRES_DB_PORT}
+      ONTOLOGY_DB_ENGINE: postgres
+      ONTOLOGY_DB_NAME: ${AT_ONTOLOGY_DB_NAME}
+      ONTOLOGY_DB_USER: ${AT_POSTGRES_DB_USER}
+      ONTOLOGY_DB_PASS: ${AT_POSTGRES_DB_PASS}
+      ONTOLOGY_DB_HOST: ${AT_POSTGRES_HOST}
+      ONTOLOGY_DB_PORT: ${AT_POSTGRES_DB_PORT}
+      STRUCTURE_DB_ENGINE: postgres
+      STRUCTURE_DB_NAME: ${AT_ONTOLOGY_STRUCTURE_DB_NAME}
+      STRUCTURE_DB_USER: ${AT_POSTGRES_DB_USER}
+      STRUCTURE_DB_PASS: ${AT_POSTGRES_DB_PASS}
+      STRUCTURE_DB_HOST: ${AT_POSTGRES_HOST}
+      STRUCTURE_DB_PORT: ${AT_POSTGRES_DB_PORT}
+      AT_ONTOLOGY_COMPETENCE_LINKS_HOST: 0.0.0.0
+      AT_ONTOLOGY_COMPETENCE_LINKS_PORT: ${AT_ONTOLOGY_COMPETENCE_LINKS_PORT}
+      SECRET_KEY: ${AT_ONTOLOGY_COMPETENCE_LINKS_SECRET_KEY}
+      DEBUG: "true"
+      ALLOWED_HOSTS: "*"
+      CORS_ALLOW_ALL_ORIGINS: "true"
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_PORT: ${RABBITMQ_PORT}
+      RABBITMQ_LOGIN: ${RABBITMQ_LOGIN}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
+      RABBITMQ_SSL: "false"
+    ports:
+      - "${AT_ONTOLOGY_COMPETENCE_LINKS_PORT}:${AT_ONTOLOGY_COMPETENCE_LINKS_PORT}"
+    depends_on:
+      at_postgres:
+        condition: service_healthy
+      at_rabbitmq:
+        condition: service_healthy
+      at_queue:
+        condition: service_healthy
+      at_user_ng:
+        condition: service_healthy
+      at_ontology:
+        condition: service_healthy
+      at_ontology_competencies:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "kill -0 $(cat /var/run/at_ontology_competence_links/pidfile.pid) || exit 1",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks:
+      - at_applied_ontologies_net
+
+  at_ontology_repertory_grids:
+    container_name: at_ontology_repertory_grids
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.at_ontology_repertory_grids
+    restart: unless-stopped
+    command: python -m at_ontology_repertory_grids
+    environment:
+      DB_ENGINE: postgres
+      DB_NAME: ${AT_ONTOLOGY_REPERTORY_GRIDS_DB_NAME}
+      DB_USER: ${AT_POSTGRES_DB_USER}
+      DB_PASS: ${AT_POSTGRES_DB_PASS}
+      DB_HOST: ${AT_POSTGRES_HOST}
+      DB_PORT: ${AT_POSTGRES_DB_PORT}
+      ONTOLOGY_DB_ENGINE: postgres
+      ONTOLOGY_DB_NAME: ${AT_ONTOLOGY_DB_NAME}
+      ONTOLOGY_DB_USER: ${AT_POSTGRES_DB_USER}
+      ONTOLOGY_DB_PASS: ${AT_POSTGRES_DB_PASS}
+      ONTOLOGY_DB_HOST: ${AT_POSTGRES_HOST}
+      ONTOLOGY_DB_PORT: ${AT_POSTGRES_DB_PORT}
+      STRUCTURE_DB_ENGINE: postgres
+      STRUCTURE_DB_NAME: ${AT_ONTOLOGY_STRUCTURE_DB_NAME}
+      STRUCTURE_DB_USER: ${AT_POSTGRES_DB_USER}
+      STRUCTURE_DB_PASS: ${AT_POSTGRES_DB_PASS}
+      STRUCTURE_DB_HOST: ${AT_POSTGRES_HOST}
+      STRUCTURE_DB_PORT: ${AT_POSTGRES_DB_PORT}
+      AT_ONTOLOGY_REPERTORY_GRIDS_HOST: 0.0.0.0
+      AT_ONTOLOGY_REPERTORY_GRIDS_PORT: ${AT_ONTOLOGY_REPERTORY_GRIDS_PORT}
+      SECRET_KEY: ${AT_ONTOLOGY_REPERTORY_GRIDS_SECRET_KEY}
+      DEBUG: "true"
+      ALLOWED_HOSTS: "*"
+      CORS_ALLOW_ALL_ORIGINS: "true"
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_PORT: ${RABBITMQ_PORT}
+      RABBITMQ_LOGIN: ${RABBITMQ_LOGIN}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
+      RABBITMQ_SSL: "false"
+    ports:
+      - "${AT_ONTOLOGY_REPERTORY_GRIDS_PORT}:${AT_ONTOLOGY_REPERTORY_GRIDS_PORT}"
+    depends_on:
+      at_postgres:
+        condition: service_healthy
+      at_rabbitmq:
+        condition: service_healthy
+      at_queue:
+        condition: service_healthy
+      at_user_ng:
+        condition: service_healthy
+      at_ontology:
+        condition: service_healthy
+      at_ontology_competence_links:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "kill -0 $(cat /var/run/at_ontology_repertory_grids/pidfile.pid) || exit 1",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks:
+      - at_applied_ontologies_net
+
+  at_ontology_structure_front:
+    container_name: at_ontology_structure_front
+    image: grigandal625/at-ontology-structure-front:latest
+    restart: unless-stopped
+    ports:
+      - "${AT_ONTOLOGY_STRUCTURE_FRONT_PORT}:${AT_ONTOLOGY_STRUCTURE_FRONT_PORT}"
+    environment:
+      PORT: ${AT_ONTOLOGY_STRUCTURE_FRONT_PORT}
+      API_PORT: ${AT_ONTOLOGY_STRUCTURE_PORT}
+    depends_on:
+      at_ontology_structure:
+        condition: service_healthy
+    networks:
+      - at_applied_ontologies_net
+
+  at_ontology_questions_front:
+    container_name: at_ontology_questions_front
+    image: grigandal625/at-ontology-questions-front:latest
+    restart: unless-stopped
+    ports:
+      - "${AT_ONTOLOGY_QUESTIONS_FRONT_PORT}:${AT_ONTOLOGY_QUESTIONS_FRONT_PORT}"
+    environment:
+      PORT: ${AT_ONTOLOGY_QUESTIONS_FRONT_PORT}
+      API_PORT: ${AT_ONTOLOGY_QUESTIONS_PORT}
+    depends_on:
+      at_ontology_questions:
+        condition: service_healthy
+    networks:
+      - at_applied_ontologies_net
+
+  at_ontology_competencies_front:
+    container_name: at_ontology_competencies_front
+    image: grigandal625/at-ontology-competencies-front:latest
+    restart: unless-stopped
+    ports:
+      - "${AT_ONTOLOGY_COMPETENCIES_FRONT_PORT}:${AT_ONTOLOGY_COMPETENCIES_FRONT_PORT}"
+    environment:
+      PORT: ${AT_ONTOLOGY_COMPETENCIES_FRONT_PORT}
+      API_PORT: ${AT_ONTOLOGY_COMPETENCIES_PORT}
+    depends_on:
+      at_ontology_competencies:
+        condition: service_healthy
+    networks:
+      - at_applied_ontologies_net
+
+  at_ontology_competence_links_front:
+    container_name: at_ontology_competence_links_front
+    image: grigandal625/at-ontology-competence-links-front:latest
+    restart: unless-stopped
+    ports:
+      - "${AT_ONTOLOGY_COMPETENCE_LINKS_FRONT_PORT}:${AT_ONTOLOGY_COMPETENCE_LINKS_FRONT_PORT}"
+    environment:
+      PORT: ${AT_ONTOLOGY_COMPETENCE_LINKS_FRONT_PORT}
+      API_PORT: ${AT_ONTOLOGY_COMPETENCE_LINKS_PORT}
+    depends_on:
+      at_ontology_competence_links:
+        condition: service_healthy
+    networks:
+      - at_applied_ontologies_net
+
+  at_ontology_repertory_grids_front:
+    container_name: at_ontology_repertory_grids_front
+    image: grigandal625/at-ontology-repertory-grids-front:latest
+    restart: unless-stopped
+    ports:
+      - "${AT_ONTOLOGY_REPERTORY_GRIDS_FRONT_PORT}:${AT_ONTOLOGY_REPERTORY_GRIDS_FRONT_PORT}"
+    environment:
+      PORT: ${AT_ONTOLOGY_REPERTORY_GRIDS_FRONT_PORT}
+      API_PORT: ${AT_ONTOLOGY_REPERTORY_GRIDS_PORT}
+    depends_on:
+      at_ontology_repertory_grids:
+        condition: service_healthy
+    networks:
+      - at_applied_ontologies_net
+
+volumes:
+  postgres-data:
+
+networks:
+  at_applied_ontologies_net:
+    name: at_applied_ontologies_net
+    driver: bridge
